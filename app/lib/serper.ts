@@ -35,7 +35,8 @@ export async function serperSearch(query: string, num = 6): Promise<SerperResult
   }
 }
 
-/** Pull the first plausible US pump price ($2.50–$8.00/gal) from a Serper result. */
+/** Pull the first plausible US pump price ($2.50–$8.00/gal) from a Serper result.
+ *  Requires a $ sign and cents ("$4.37") — a bare "4" in prose is not a price. */
 export function extractPrice(r: SerperResult | null): number | null {
   if (!r) return null;
   const texts: string[] = [];
@@ -43,9 +44,9 @@ export function extractPrice(r: SerperResult | null): number | null {
   if (r.answerBox?.snippet) texts.push(r.answerBox.snippet);
   for (const o of r.organic ?? []) if (o.snippet) texts.push(o.snippet);
   for (const t of texts) {
-    for (const m of t.matchAll(/\$?\s?([3-7](?:\.\d{1,2})?|2\.[5-9]\d?)\b/g)) {
+    for (const m of t.matchAll(/\$\s?([2-7]\.\d{2})\b/g)) {
       const v = Number(m[1]);
-      if (v >= 2.5 && v <= 8) return Math.round(v * 100) / 100;
+      if (v >= 2.5 && v <= 8) return v;
     }
   }
   return null;
