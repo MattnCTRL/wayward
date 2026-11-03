@@ -1,16 +1,25 @@
-import type { Trip } from "@/app/types";
+import type { Trip, TripSettings } from "@/app/types";
 import { DEFAULT_SETTINGS } from "@/app/types";
 import { seedTrip } from "@/app/data/seed";
 
-// v3 adds: stop.kind/extraNights, trip.settings, trip.branchChoices.
-// v2 data (post coordinate-fix) is migrated in place rather than discarded.
-const KEY = "wayward.trip.v3";
-const LEGACY_KEYS = ["wayward.trip.v2"];
+// v4: the Farr West → Franklin truck+trailer trip (gas, superchargers,
+// winter conditions). Deliberately does NOT migrate v2/v3 — those hold the
+// old Portland → Starbase van trip, which is over; loading v4 fresh seeds
+// the new route. Old data stays untouched under its own keys.
+const KEY = "wayward.trip.v4";
 
 function normalize(parsed: Trip): Trip {
+  // Old exports carry settings.dieselPrice; map it onto fuelPrice once.
+  const raw = (parsed.settings || {}) as Partial<TripSettings> & { dieselPrice?: number };
+  const settings: TripSettings = {
+    ...DEFAULT_SETTINGS,
+    ...raw,
+    fuelPrice: raw.fuelPrice ?? raw.dieselPrice ?? DEFAULT_SETTINGS.fuelPrice,
+  };
+  delete (settings as { dieselPrice?: number }).dieselPrice;
   return {
     ...parsed,
-    settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+    settings,
     branchChoices: parsed.branchChoices || {},
     stops: parsed.stops.map((s) => ({
       kind: "overnight" as const,
@@ -27,18 +36,6 @@ export function loadTrip(): Trip {
     if (raw) {
       const parsed = JSON.parse(raw) as Trip;
       if (parsed && Array.isArray(parsed.stops)) return normalize(parsed);
-    }
-    // migrate the newest legacy copy if present
-    for (const lk of LEGACY_KEYS) {
-      const legacy = window.localStorage.getItem(lk);
-      if (!legacy) continue;
-      const parsed = JSON.parse(legacy) as Trip;
-      if (parsed && Array.isArray(parsed.stops)) {
-        const migrated = normalize(parsed);
-        window.localStorage.setItem(KEY, JSON.stringify(migrated));
-        window.localStorage.removeItem(lk);
-        return migrated;
-      }
     }
     return seedTrip();
   } catch {

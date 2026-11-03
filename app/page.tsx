@@ -3,7 +3,7 @@ import { FuelProvider } from "@/app/components/FuelContext";
 import { LegsProvider } from "@/app/components/LegsContext";
 import { LocationProvider } from "@/app/components/LocationContext";
 import { NextLegProvider } from "@/app/components/NextLegContext";
-import { RouteHeatProvider } from "@/app/components/RouteHeatContext";
+import { RouteConditionsProvider } from "@/app/components/RouteConditionsContext";
 import ErrorBoundary from "@/app/components/ErrorBoundary";
 import Planner from "@/app/components/Planner";
 
@@ -13,13 +13,13 @@ export default function Home() {
       <TripProvider>
         <FuelProvider>
           <LegsProvider>
-            <RouteHeatProvider>
+            <RouteConditionsProvider>
               <LocationProvider>
                 <NextLegProvider>
                   <Planner />
                 </NextLegProvider>
               </LocationProvider>
-            </RouteHeatProvider>
+            </RouteConditionsProvider>
           </LegsProvider>
         </FuelProvider>
       </TripProvider>

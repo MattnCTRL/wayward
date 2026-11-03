@@ -1,10 +1,10 @@
 import type { Stop } from "@/app/types";
 
 /**
- * Live regional diesel prices from the U.S. EIA (Energy Information
- * Administration) open API. EIA publishes weekly On-Highway Diesel retail
+ * Live regional REGULAR GASOLINE prices from the U.S. EIA (Energy Information
+ * Administration) open API. EIA publishes weekly retail regular-gasoline
  * prices by PADD region — not per-station, but real, current, and free.
- * A stop's US state maps to its PADD; the /api/diesel route fetches the
+ * A stop's US state maps to its PADD; the /api/fuel route fetches the
  * matching EIA series (keeping the free API key server-side).
  */
 
@@ -18,25 +18,26 @@ export const PADD_LABEL: Record<Padd, string> = {
   R50: "West Coast",
 };
 
-/** EIA v2 series IDs — Weekly Retail On-Highway Diesel, $/gal, by PADD. */
+/** EIA v2 series IDs — Weekly Retail Regular Gasoline, $/gal, by PADD. */
 export const PADD_SERIES: Record<Padd, string> = {
-  R10: "PET.EMD_EPD2D_PTE_R10_DPG.W",
-  R20: "PET.EMD_EPD2D_PTE_R20_DPG.W",
-  R30: "PET.EMD_EPD2D_PTE_R30_DPG.W",
-  R40: "PET.EMD_EPD2D_PTE_R40_DPG.W",
-  R50: "PET.EMD_EPD2D_PTE_R50_DPG.W",
+  R10: "PET.EMM_EPMR_PTE_R10_DPG.W",
+  R20: "PET.EMM_EPMR_PTE_R20_DPG.W",
+  R30: "PET.EMM_EPMR_PTE_R30_DPG.W",
+  R40: "PET.EMM_EPMR_PTE_R40_DPG.W",
+  R50: "PET.EMM_EPMR_PTE_R50_DPG.W",
 };
 
-/** Bundled recent regional DIESEL averages ($/gal). Semi-accurate baseline so
- *  fuel cost always has a sensible diesel number with zero API calls; a live
- *  value (EIA or a Serper search) overrides it when fetched. Diesel only —
- *  never regular gasoline. Refresh these periodically. */
+/** Bundled recent regional REGULAR GAS averages ($/gal). Semi-accurate baseline
+ *  so fuel cost always has a sensible number with zero API calls; a live value
+ *  (EIA or a Serper search) overrides it when fetched. Regular gasoline only.
+ *  Refresh these periodically. */
 export const PADD_BASELINE: Record<Padd, number> = {
-  R10: 3.85, // East Coast
-  R20: 3.7, // Midwest
-  R30: 3.45, // Gulf Coast
-  R40: 3.95, // Rocky Mountain
-  R50: 4.75, // West Coast (California-weighted)
+  // AAA regular averages, 2026-11-03 (national $4.15)
+  R10: 4.1, // East Coast
+  R20: 4.05, // Midwest (NE 4.15 / MO 3.82 / IL 4.68 / KY 3.88 / TN 3.71)
+  R30: 3.7, // Gulf Coast
+  R40: 4.35, // Rocky Mountain (UT 4.54 / WY 4.32)
+  R50: 4.9, // West Coast (California-weighted)
 };
 
 const STATE_PADD: Record<string, Padd> = {
@@ -94,7 +95,7 @@ export function dominantPadd(stops: Stop[]): Padd | null {
   return best;
 }
 
-export type DieselQuote = {
+export type FuelQuote = {
   region: Padd;
   label: string;
   price: number;
@@ -102,8 +103,8 @@ export type DieselQuote = {
   source?: "eia" | "serper" | "baseline";
 };
 
-/** Instant, no-API diesel quote from the bundled regional baseline. */
-export function baselineQuote(region: Padd): DieselQuote {
+/** Instant, no-API gas quote from the bundled regional baseline. */
+export function baselineQuote(region: Padd): FuelQuote {
   return {
     region,
     label: PADD_LABEL[region],
@@ -113,10 +114,10 @@ export function baselineQuote(region: Padd): DieselQuote {
   };
 }
 
-const CACHE_KEY = "wayward.diesel.v1";
+const CACHE_KEY = "wayward.gas.v1";
 const MAX_AGE_MS = 24 * 60 * 60 * 1000; // EIA updates weekly; refetch daily at most
 
-type Cache = Record<string, { quote: DieselQuote; fetchedAt: number }>;
+type Cache = Record<string, { quote: FuelQuote; fetchedAt: number }>;
 
 function readCache(): Cache {
   if (typeof window === "undefined") return {};
@@ -128,21 +129,21 @@ function readCache(): Cache {
 }
 
 /**
- * Fetch the current regional diesel price via the /api/diesel route.
- * Cached per-region in localStorage for a day. Returns null on failure
- * (throws with the server message so the caller can show why).
+ * Fetch the current regional regular-gas price via the /api/fuel route.
+ * Cached per-region in localStorage for a day. Throws with the server
+ * message on failure so the caller can show why.
  */
-export async function loadDiesel(region: Padd): Promise<DieselQuote> {
+export async function loadFuel(region: Padd): Promise<FuelQuote> {
   const cache = readCache();
   const hit = cache[region];
   if (hit && Date.now() - hit.fetchedAt < MAX_AGE_MS) return hit.quote;
 
-  const res = await fetch(`/api/diesel?region=${region}`);
+  const res = await fetch(`/api/fuel?region=${region}`);
   const json = await res.json();
   if (!res.ok || json?.price == null) {
-    throw new Error(json?.error || `diesel ${res.status}`);
+    throw new Error(json?.error || `fuel ${res.status}`);
   }
-  const quote: DieselQuote = {
+  const quote: FuelQuote = {
     region,
     label: PADD_LABEL[region],
     price: json.price,

@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Wayward — Van Route Planner",
+  title: "Wayward — Trip Planner",
   description:
-    "Portland → Starbase → Franklin. Stop-by-stop van-life route with Planet Fitness, free overnight parking, and dog stops.",
+    "Farr West, UT → Franklin, TN. Truck + 5x8 trailer with a Model Y convoy: Superchargers, gas prices, wind/snow conditions, and road advisories stop by stop.",
 };
 
 export const viewport: Viewport = {

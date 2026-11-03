@@ -17,9 +17,13 @@ import { useTrip } from "@/app/components/TripContext";
 import { useLegs } from "@/app/components/LegsContext";
 import { useLocation } from "@/app/components/LocationContext";
 import { useNextLeg } from "@/app/components/NextLegContext";
-import { useRouteHeat } from "@/app/components/RouteHeatContext";
-import { appleMapsDir, googleMapsDir } from "@/app/lib/maps";
-import type { RouteHeatPoint } from "@/app/lib/routeHeat";
+import { useRouteConditions } from "@/app/components/RouteConditionsContext";
+import { useFuel } from "@/app/components/FuelContext";
+import { appleMapsAt, appleMapsDir, googleMapsDir } from "@/app/lib/maps";
+import { riskOf, type Risk, type RoutePoint } from "@/app/lib/routeConditions";
+import { paddForState } from "@/app/lib/fuel";
+import { superchargers, type ChargerSite } from "@/app/data/chargers";
+import { fuelStops, gasBuddyUrl, type FuelStop } from "@/app/data/fuelStops";
 import type { LegData, Stop } from "@/app/types";
 
 type Role = "start" | "end" | "launch" | "normal";
@@ -221,27 +225,34 @@ function candidateIcon(highF: number | null, focused: boolean) {
   });
 }
 
-/** Nearest route-heat sample's high to a point (squared-degree distance is fine here). */
-function nearestTemp(lat: number, lon: number, points: RouteHeatPoint[]): number | null {
+/** Trailer-risk color for a conditions sample. */
+const RISK_COLORS: Record<Risk, string> = {
+  ok: "#0ea5e9",
+  caution: "#f59e0b",
+  alert: "#e11d48",
+};
+
+/** Nearest conditions sample's risk to a point (squared-degree distance is fine here). */
+function nearestRisk(lat: number, lon: number, points: RoutePoint[]): Risk {
   let best = Infinity;
-  let hi: number | null = null;
+  let r: Risk = "ok";
   for (const p of points) {
     const d = (p.lat - lat) ** 2 + (p.lon - lon) ** 2;
     if (d < best) {
       best = d;
-      hi = p.highF;
+      r = riskOf(p);
     }
   }
-  return hi;
+  return r;
 }
 
-/** Split a leg's geometry into color-runs by the nearest sample's temperature band. */
-function heatSegments(
+/** Split a leg's geometry into color-runs by the nearest sample's risk band. */
+function riskSegments(
   line: [number, number][],
-  points: RouteHeatPoint[],
+  points: RoutePoint[],
 ): { color: string; pts: [number, number][] }[] {
   if (line.length < 2) return [];
-  const colorAt = (v: [number, number]) => heatColor(nearestTemp(v[0], v[1], points));
+  const colorAt = (v: [number, number]) => RISK_COLORS[nearestRisk(v[0], v[1], points)];
   const out: { color: string; pts: [number, number][] }[] = [];
   let seg: [number, number][] = [line[0]];
   let color = colorAt(line[0]);
@@ -257,6 +268,140 @@ function heatSegments(
   }
   if (seg.length > 1) out.push({ color, pts: seg });
   return out;
+}
+
+/* --------------------- superchargers & fuel stops ---------------------- */
+
+function chargerIcon(slow: boolean) {
+  return L.divIcon({
+    className: "wayward-charger",
+    html: `<div style="width:20px;height:20px;border-radius:50%;background:${slow ? "#9f1239" : "#e82127"};
+      border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4);display:flex;align-items:center;
+      justify-content:center;color:#fff;font-size:11px;line-height:1;">⚡</div>`,
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+  });
+}
+
+function fuelIcon() {
+  return L.divIcon({
+    className: "wayward-fuel",
+    html: `<div style="width:19px;height:19px;border-radius:4px;background:#334155;
+      border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4);display:flex;align-items:center;
+      justify-content:center;font-size:10px;line-height:1;">⛽</div>`,
+    iconSize: [19, 19],
+    iconAnchor: [9, 9],
+  });
+}
+
+function NavLinks({ lat, lon, label }: { lat: number; lon: number; label: string }) {
+  return (
+    <div className="flex gap-2">
+      <a
+        href={appleMapsAt(lat, lon, label)}
+        target="_blank"
+        rel="noreferrer"
+        className="font-semibold text-sky-600 hover:underline"
+      >
+        🧭 Apple
+      </a>
+      <a
+        href={googleMapsDir({ lat, lon })}
+        target="_blank"
+        rel="noreferrer"
+        className="font-semibold text-emerald-600 hover:underline"
+      >
+        🧭 Google
+      </a>
+    </div>
+  );
+}
+
+/** Tesla Superchargers along the corridor — the Model Y's rope of pearls. */
+function ChargerLayer() {
+  return (
+    <>
+      {superchargers.map((c: ChargerSite) => (
+        <Marker
+          key={`sc-${c.lat}-${c.lon}`}
+          position={[c.lat, c.lon]}
+          icon={chargerIcon(c.maxKw < 150)}
+          zIndexOffset={300}
+        >
+          <Tooltip direction="top" offset={[0, -12]} opacity={1}>
+            <span className="text-xs">
+              <b>⚡ {c.name}</b> · {c.stalls}× {c.maxKw} kW
+            </span>
+          </Tooltip>
+          <Popup>
+            <div className="text-xs">
+              <div className="mb-0.5 font-semibold text-slate-800">⚡ {c.name}</div>
+              <div className="text-slate-600">{c.address}</div>
+              <div className="my-1 text-slate-600">
+                <b>{c.stalls} stalls</b> · up to <b>{c.maxKw} kW</b> ({c.gen})
+              </div>
+              {c.note && <div className="mb-1 text-amber-700">{c.note}</div>}
+              <NavLinks lat={c.lat} lon={c.lon} label={c.name} />
+            </div>
+          </Popup>
+        </Marker>
+      ))}
+    </>
+  );
+}
+
+/** Trailer-friendly truck stops with the live regional gas price. */
+function FuelStopLayer() {
+  const { byRegion } = useFuel();
+  return (
+    <>
+      {fuelStops.map((f: FuelStop) => {
+        const padd = paddForState(f.state);
+        const q = padd ? byRegion[padd] : undefined;
+        return (
+          <Marker
+            key={`fs-${f.lat}-${f.lon}`}
+            position={[f.lat, f.lon]}
+            icon={fuelIcon()}
+            zIndexOffset={250}
+          >
+            <Tooltip direction="top" offset={[0, -12]} opacity={1}>
+              <span className="text-xs">
+                <b>⛽ {f.name}</b>
+                {q ? ` · ~$${q.price.toFixed(2)}/gal` : ""}
+              </span>
+            </Tooltip>
+            <Popup>
+              <div className="text-xs">
+                <div className="mb-0.5 font-semibold text-slate-800">⛽ {f.name}</div>
+                <div className="text-slate-600">
+                  {f.town}, {f.state} — {f.exit}
+                </div>
+                {q && (
+                  <div className="my-1 text-slate-700">
+                    Regular ≈ <b>${q.price.toFixed(2)}/gal</b>
+                    <span className="text-slate-400"> · {q.label} {q.period}</span>
+                  </div>
+                )}
+                {f.note && <div className="mb-1 text-amber-700">{f.note}</div>}
+                <div className="mb-1">
+                  <a
+                    href={gasBuddyUrl(f)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-violet-600 hover:underline"
+                  >
+                    exact prices on GasBuddy ↗
+                  </a>
+                </div>
+                <NavLinks lat={f.lat} lon={f.lon} label={f.name} />
+              </div>
+            </Popup>
+          </Marker>
+        );
+      })}
+    </>
+  );
 }
 
 /** Temp-colored markers for the Next Leg Advisor's candidate towns. */
@@ -337,7 +482,7 @@ function LocateButton() {
 export default function MapView() {
   const { trip, selectedId, select, updateStop } = useTrip();
   const { legs, dayNumbers } = useLegs();
-  const { heat } = useRouteHeat();
+  const { cond } = useRouteConditions();
   const stops = trip.stops;
 
   const legLines = useMemo(
@@ -386,10 +531,11 @@ export default function MapView() {
           </Tooltip>
         ) : null;
 
-        // Heat coloring (default when route heat is loaded with real data): red
-        // through hot country, blue where cool — the map agrees with the panel.
-        if (heat && heat.peakF != null && heat.points.length > 0) {
-          const segs = heatSegments(line, heat.points);
+        // Risk coloring (default when route conditions are loaded with real
+        // data): red where wind/snow/cold threaten the trailer, blue where
+        // calm — the map agrees with the panel.
+        if (cond && cond.peakGustMph != null && cond.points.length > 0) {
+          const segs = riskSegments(line, cond.points);
           return segs.map((sg, j) => (
             <Polyline
               key={`leg-${stops[i].id}-h${j}`}
@@ -506,6 +652,8 @@ export default function MapView() {
         );
       })}
 
+      <ChargerLayer />
+      <FuelStopLayer />
       <CandidateLayer />
       <LocationLayer />
       <FollowController />

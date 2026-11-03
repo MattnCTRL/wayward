@@ -49,31 +49,34 @@ export type Stop = {
 export type TripOverview = {
   totalDrivingMiles?: number;
   estimatedDrivingDays?: number;
-  heatAndSeasonAdvice: string;
-  dogAdvice: string;
-  overnightParkingLegalNote: string;
+  /** season/climate briefing for the whole route (wind, snow, cold) */
+  weatherAdvice: string;
+  /** towing-specific guidance (trailer + wind + grades + speed) */
+  towingAdvice: string;
+  /** Model Y / Supercharger convoy strategy */
+  chargingAdvice: string;
   longLegsToRework?: string[];
   opsChecklist: string[];
   generalCautions: string[];
 };
 
 export type TripSettings = {
-  /** ISO date (yyyy-mm-dd) you depart Portland; drives the whole schedule */
+  /** ISO date (yyyy-mm-dd) you depart; drives the whole schedule */
   startDate?: string;
-  /** van fuel economy, mpg (T1N 2.7L diesel ≈ 20–24) */
+  /** tow-vehicle fuel economy, mpg (Tacoma pulling a 5x8 U-Haul ≈ 12–15) */
   mpg: number;
-  /** $/gallon diesel estimate */
-  dieselPrice: number;
-  /** multiplier on OSRM car durations (a loaded T1N runs slower) */
+  /** $/gallon regular gasoline fallback estimate */
+  fuelPrice: number;
+  /** multiplier on OSRM car durations (towing runs slower; U-Haul says ≤55 mph) */
   speedFactor: number;
-  /** max daytime high (°F) you'll drive through — heat ceiling for the van + dog */
+  /** max daytime high (°F) ceiling — used by the next-leg advisor */
   maxComfortF?: number;
 };
 
 export const DEFAULT_SETTINGS: TripSettings = {
-  mpg: 21,
-  dieselPrice: 4.1,
-  speedFactor: 1.15,
+  mpg: 13,
+  fuelPrice: 4.15, // AAA national regular avg, 2026-11-03
+  speedFactor: 1.2,
   maxComfortF: 90,
 };
 

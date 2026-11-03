@@ -11,8 +11,10 @@ import { buildGpx } from "@/app/lib/gpx";
 import { branches } from "@/app/data/branches";
 import { useFuel } from "@/app/components/FuelContext";
 import { useLocation } from "@/app/components/LocationContext";
-import { useRouteHeat } from "@/app/components/RouteHeatContext";
+import { useRouteConditions } from "@/app/components/RouteConditionsContext";
 import { PADD_LABEL, paddsInTrip } from "@/app/lib/fuel";
+import { loadAlerts, ROAD_LINKS, type RoadAlert } from "@/app/lib/alerts";
+import { CORRIDOR_STATES } from "@/app/data/trip.data";
 import { bearingDeg, compass8, haversineMi } from "@/app/lib/geo";
 
 const MapView = dynamic(() => import("@/app/components/MapView"), {
@@ -67,27 +69,27 @@ function SettingsPanel({ onClose }: { onClose: () => void }) {
         <div className="grid grid-cols-3 gap-2">
           <label className="block">
             <span className="mb-0.5 block text-[11px] font-medium uppercase text-slate-500">
-              Van MPG
+              Truck MPG (towing)
             </span>
             <input
               type="number"
               step="0.5"
               className="w-full rounded border border-slate-300 px-2 py-1"
               value={settings.mpg}
-              onChange={(e) => updateSettings({ mpg: +e.target.value || 21 })}
+              onChange={(e) => updateSettings({ mpg: +e.target.value || 13 })}
             />
           </label>
           <label className="block">
             <span className="mb-0.5 block text-[11px] font-medium uppercase text-slate-500">
-              Diesel $/gal (fallback)
+              Gas $/gal (fallback)
             </span>
             <input
               type="number"
               step="0.05"
               className="w-full rounded border border-slate-300 px-2 py-1"
-              value={settings.dieselPrice}
+              value={settings.fuelPrice}
               onChange={(e) =>
-                updateSettings({ dieselPrice: +e.target.value || 4 })
+                updateSettings({ fuelPrice: +e.target.value || 4 })
               }
             />
           </label>
@@ -101,21 +103,21 @@ function SettingsPanel({ onClose }: { onClose: () => void }) {
               className="w-full rounded border border-slate-300 px-2 py-1"
               value={settings.speedFactor}
               onChange={(e) =>
-                updateSettings({ speedFactor: +e.target.value || 1.15 })
+                updateSettings({ speedFactor: +e.target.value || 1.2 })
               }
             />
           </label>
         </div>
         <p className="text-[11px] leading-4 text-slate-400">
-          Speed factor scales car drive-times up for a loaded T1N (1.15 = 15%
-          slower). Fuel figures use MPG × diesel price.
+          Speed factor scales car drive-times up for towing (1.2 = 20% slower —
+          the 55 mph U-Haul discipline). Fuel figures use MPG × regular gas.
         </p>
 
-        {/* live regional diesel from the EIA open API — auto-applied per leg */}
+        {/* live regional regular gas from the EIA open API — auto-applied per leg */}
         <div className="rounded-md border border-slate-200 bg-slate-50 p-2">
           <div className="mb-1 flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              ⛽ Live diesel by region (EIA)
+              ⛽ Live regular gas by region (EIA)
             </span>
             <button
               onClick={refresh}
@@ -231,7 +233,7 @@ function LocationPanel() {
                 {fix.lat.toFixed(4)}, {fix.lon.toFixed(4)}
               </span>
               <span className={coarse ? "text-amber-700" : "text-emerald-700"}>{accLabel}</span>
-              {mph != null && mph > 1 && <span>🚐 {mph} mph</span>}
+              {mph != null && mph > 1 && <span>🛻 {mph} mph</span>}
             </div>
             {coarse && (
               <p className="text-[11px] leading-4 text-amber-700">
@@ -254,7 +256,7 @@ function LocationPanel() {
                 onClick={() => {
                   if (
                     confirm(
-                      `Re-route from your location? This drops the ${passed} stop${passed === 1 ? "" : "s"} you've already passed and keeps ${stops.length - passed} ahead (through Texas → Tennessee).`,
+                      `Re-route from your location? This drops the ${passed} stop${passed === 1 ? "" : "s"} you've already passed and keeps ${stops.length - passed} ahead${dest ? ` (on to ${dest.name.split(",")[0]})` : ""}.`,
                     )
                   )
                     headFromHere(fix.lat, fix.lon);
@@ -282,71 +284,62 @@ function LocationPanel() {
   );
 }
 
-/* --------------------------- route heat check --------------------------- */
+/* ------------------------ route conditions check ------------------------ */
 
-function RouteHeatPanel() {
-  const { heat, loading, limitF } = useRouteHeat();
-  const { forecasts } = useLegs();
-  const { trip } = useTrip();
+function RouteConditionsPanel() {
+  const { cond, loading } = useRouteConditions();
   const [open, setOpen] = useState(true);
   const fmt = (m: number) => m.toLocaleString();
 
-  // Route sampling not back yet, OR the temp fetch failed (peakF null) → honest
-  // stop-based estimate. NEVER claim "cool the whole way" without road data.
-  if (!heat || heat.peakF == null) {
-    const highs: number[] = [];
-    trip.stops.forEach((s, i) => {
-      if (s.kind === "via" || s.name?.startsWith("📍")) return;
-      const fc = forecasts[i];
-      if (fc && fc.days.length)
-        highs.push(Math.round(fc.days.reduce((a, d) => a + d.highF, 0) / fc.days.length));
-    });
-    if (highs.length === 0) {
-      return loading ? (
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[12px] text-slate-500">
-          🌡 Checking heat along the road…
-        </div>
-      ) : null;
-    }
-    const maxStop = Math.max(...highs);
-    const cool = maxStop <= limitF;
-    const tail = loading ? "sampling the road between…" : "road-between heat unavailable — retrying";
-    return (
-      <div
-        className={`rounded-lg border p-3 text-[12px] ${cool ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}
-      >
-        🌡 Stops peak {maxStop}°F — {tail}
+  // Route sampling not back yet, or the fetch failed → say so honestly.
+  // NEVER claim "calm the whole way" without road data.
+  if (!cond || cond.peakGustMph == null) {
+    return loading ? (
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[12px] text-slate-500">
+        🌬 Checking wind, snow & cold along the road…
+      </div>
+    ) : (
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[12px] text-slate-500">
+        🌬 Road conditions unavailable — retrying on the next route change.
       </div>
     );
   }
 
-  const { peakF, hotSpans } = heat;
-  const allCool = hotSpans.length === 0;
+  const { peakGustMph, maxSnowIn, minLowF, riskSpans } = cond;
+  const hasAlert = riskSpans.some((s) => s.risk === "alert");
+  const allCalm = riskSpans.length === 0;
+  const tone = allCalm
+    ? "border-emerald-200 bg-emerald-50"
+    : hasAlert
+      ? "border-rose-200 bg-rose-50"
+      : "border-amber-200 bg-amber-50";
+  const toneText = allCalm ? "text-emerald-900" : hasAlert ? "text-rose-900" : "text-amber-900";
+  const toneSub = allCalm ? "text-emerald-700" : hasAlert ? "text-rose-700" : "text-amber-700";
 
   return (
-    <div className={`rounded-lg border ${allCool ? "border-emerald-200 bg-emerald-50" : "border-rose-200 bg-rose-50"}`}>
+    <div className={`rounded-lg border ${tone}`}>
       <button
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center justify-between p-3 text-left"
       >
-        <span className={`text-sm font-semibold ${allCool ? "text-emerald-900" : "text-rose-900"}`}>
-          🌡 Route heat check
-          <span className={`ml-2 text-xs font-normal ${allCool ? "text-emerald-700" : "text-rose-700"}`}>
-            {allCool ? `all ≤ ${limitF}°F` : `peaks ${peakF}°F`}
+        <span className={`text-sm font-semibold ${toneText}`}>
+          🌬 Trailer conditions — next 5 days
+          <span className={`ml-2 text-xs font-normal ${toneSub}`}>
+            {allCalm ? `calm · gusts ≤ ${peakGustMph} mph` : `peak gusts ${peakGustMph} mph`}
           </span>
         </span>
-        <span className={allCool ? "text-emerald-700" : "text-rose-700"}>{open ? "▾" : "▸"}</span>
+        <span className={toneSub}>{open ? "▾" : "▸"}</span>
       </button>
       {open && (
         <div className="border-t border-slate-200/60 px-3 pb-3 pt-2 text-sm">
           <p className="text-slate-700">
-            {allCool
-              ? `✓ Your whole route — the road between your stops, not just the endpoints — stays at or under ${limitF}°F. Cool the whole way.`
-              : `Peak ${peakF}°F on the drive. The road between your stops crosses ${hotSpans.length} hot stretch${hotSpans.length > 1 ? "es" : ""} — punishing for the van and the dog:`}
+            {allCalm
+              ? `✓ The road between your stops — not just the endpoints — stays under 35 mph gusts, essentially snow-free, and above ${minLowF ?? "?"}°F lows. Tow-friendly the whole way.`
+              : `The road crosses ${riskSpans.length} stretch${riskSpans.length > 1 ? "es" : ""} that deserve${riskSpans.length > 1 ? "" : "s"} respect with a 5x8 behind you:`}
           </p>
-          {!allCool && (
+          {!allCalm && (
             <ul className="mt-1.5 space-y-1">
-              {hotSpans.slice(0, 6).map((h, i) => (
+              {riskSpans.slice(0, 6).map((h, i) => (
                 <li key={i} className="flex items-center justify-between gap-2 text-[12px]">
                   <span className="min-w-0 truncate text-slate-700">
                     {h.label ?? `mile ${fmt(h.fromMi)}–${fmt(h.toMi)}`}
@@ -358,23 +351,152 @@ function RouteHeatPanel() {
                     )}
                   </span>
                   <span
-                    className={`shrink-0 font-semibold ${h.peakF >= 100 ? "text-rose-700" : "text-amber-700"}`}
+                    className={`shrink-0 font-semibold ${h.risk === "alert" ? "text-rose-700" : "text-amber-700"}`}
                   >
-                    {h.peakF}°F
+                    {h.reason}
                   </span>
                 </li>
               ))}
-              {hotSpans.length > 6 && (
+              {riskSpans.length > 6 && (
                 <li className="text-[11px] text-slate-400">
-                  +{hotSpans.length - 6} more hot stretches…
+                  +{riskSpans.length - 6} more stretches…
                 </li>
               )}
             </ul>
           )}
+          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-slate-500">
+            <span>💨 peak gust <b>{peakGustMph} mph</b></span>
+            {maxSnowIn != null && maxSnowIn > 0 && (
+              <span>❄️ up to <b>{maxSnowIn}&quot;</b> snow</span>
+            )}
+            {minLowF != null && (
+              <span>🥶 coldest low <b>{minLowF}°F</b></span>
+            )}
+          </div>
           <p className="mt-1.5 text-[10px] leading-4 text-slate-400">
-            Typical daytime high (16-day average) sampled every ~70 mi ALONG the driven route
-            — not just at stops. Limit set in the Next-leg advisor.
+            Worst case over the NEXT 5 DAYS, sampled every ~50 mi ALONG the driven route.
+            Amber = gusts ≥35 mph, snow ≥0.5&quot;, or lows ≤15°F. Red = gusts ≥45, snow ≥2&quot;,
+            or ≤0°F — park the trailer. WYDOT restricts light trailers near those gusts.
           </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------- NWS road advisories -------------------------- */
+
+const SEV_STYLE: Record<RoadAlert["severity"], string> = {
+  Extreme: "bg-rose-600 text-white",
+  Severe: "bg-rose-100 text-rose-800",
+  Moderate: "bg-amber-100 text-amber-800",
+  Minor: "bg-slate-100 text-slate-600",
+  Unknown: "bg-slate-100 text-slate-500",
+};
+
+function AdvisoriesPanel() {
+  const { trip } = useTrip();
+  const [alerts, setAlerts] = useState<RoadAlert[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  const states = useMemo(() => {
+    const set = new Set(CORRIDOR_STATES);
+    for (const s of trip.stops) if (s.state) set.add(s.state.trim().toUpperCase());
+    return [...set];
+  }, [trip.stops]);
+  const statesKey = states.join(",");
+
+  useEffect(() => {
+    let alive = true;
+    setFailed(false);
+    loadAlerts(statesKey.split(",")).then((a) => {
+      if (!alive) return;
+      if (a === null) setFailed(true);
+      else setAlerts(a);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [statesKey]);
+
+  const n = alerts?.length ?? 0;
+  const worst = alerts?.[0]?.severity;
+  const badge =
+    alerts == null
+      ? failed
+        ? "feed unreachable"
+        : "checking…"
+      : n === 0
+        ? "none active"
+        : `${n} active`;
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between p-3 text-left"
+      >
+        <span className="text-sm font-semibold text-slate-800">
+          ⚠️ Road advisories (NWS)
+          <span
+            className={`ml-2 rounded px-1.5 py-0.5 text-xs font-normal ${
+              n > 0 ? SEV_STYLE[worst ?? "Minor"] : "text-slate-400"
+            }`}
+          >
+            {badge}
+          </span>
+        </span>
+        <span className="text-slate-400">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="border-t border-slate-100 px-3 pb-3 pt-2 text-sm">
+          {alerts == null && !failed && (
+            <p className="text-[12px] text-slate-400">Fetching active alerts…</p>
+          )}
+          {failed && (
+            <p className="text-[12px] text-rose-600">
+              Couldn&apos;t reach api.weather.gov — use the state links below.
+            </p>
+          )}
+          {alerts != null && n === 0 && (
+            <p className="text-[12px] text-emerald-700">
+              ✓ No active road-weather alerts in {states.join(", ")}.
+            </p>
+          )}
+          {alerts != null && n > 0 && (
+            <ul className="space-y-1.5">
+              {alerts.slice(0, 10).map((a) => (
+                <li key={a.id} className="text-[12px] leading-4">
+                  <span
+                    className={`mr-1.5 rounded px-1 py-0.5 text-[10px] font-semibold uppercase ${SEV_STYLE[a.severity]}`}
+                  >
+                    {a.state || a.severity}
+                  </span>
+                  <span className="font-medium text-slate-700">{a.event}</span>
+                  <span className="text-slate-400"> — {a.areaDesc.split(";").slice(0, 3).join(";")}{a.areaDesc.split(";").length > 3 ? "…" : ""}</span>
+                </li>
+              ))}
+              {n > 10 && <li className="text-[11px] text-slate-400">+{n - 10} more…</li>}
+            </ul>
+          )}
+          <p className="mt-2 text-[10px] leading-4 text-slate-400">
+            Statewide NWS feed filtered to road-relevant events (wind, winter, ice, flood,
+            fog) — an alert can sit off-route. Refreshes every 30 min.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
+            {ROAD_LINKS.map((l) => (
+              <a
+                key={l.state}
+                href={l.url}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-sky-600 hover:underline"
+              >
+                {l.state}: {l.label} ↗
+              </a>
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -427,7 +549,7 @@ function OverviewPanel() {
         className="flex w-full items-center justify-between p-3 text-left"
       >
         <span className="text-sm font-semibold text-amber-900">
-          ☀️ Trip briefing — heat, dog & ops
+          🧊 Trip briefing — weather, towing & charging
           <span className="ml-2 text-xs font-normal text-amber-700">
             checklist {done}/{ov.opsChecklist.length}
           </span>
@@ -436,14 +558,12 @@ function OverviewPanel() {
       </button>
       {open && (
         <div className="space-y-3 border-t border-amber-200 p-3 text-sm text-slate-700">
-          {ov.heatAndSeasonAdvice && (
-            <Block title="Heat & season">{ov.heatAndSeasonAdvice}</Block>
+          {ov.weatherAdvice && (
+            <Block title="Weather & season">{ov.weatherAdvice}</Block>
           )}
-          {ov.dogAdvice && <Block title="Dog">{ov.dogAdvice}</Block>}
-          {ov.overnightParkingLegalNote && (
-            <Block title="Overnight parking — the legal reality">
-              {ov.overnightParkingLegalNote}
-            </Block>
+          {ov.towingAdvice && <Block title="Towing the 5x8">{ov.towingAdvice}</Block>}
+          {ov.chargingAdvice && (
+            <Block title="Model Y / Superchargers">{ov.chargingAdvice}</Block>
           )}
           {ov.opsChecklist && ov.opsChecklist.length > 0 && (
             <Block title="Ops checklist (tap to check off)">
@@ -737,18 +857,19 @@ export default function Planner() {
         >
           <div className="space-y-2 p-3">
             <LocationPanel />
-            <RouteHeatPanel />
+            <RouteConditionsPanel />
+            <AdvisoriesPanel />
             <NextLegPanel />
             <OverviewPanel />
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-1 text-[10px] text-slate-400">
               <Legend color="#059669" label="start" />
               {hasStarbase && <Legend color="#7c3aed" label="Starbase" />}
               <Legend color="#e11d48" label="end" />
-              <span className="text-slate-400">· route heat:</span>
-              <Legend color="#0ea5e9" label="cool" />
-              <Legend color="#eab308" label="80s" />
-              <Legend color="#f59e0b" label="90s" />
-              <Legend color="#e11d48" label="100°+" />
+              <span className="text-slate-400">· trailer risk:</span>
+              <Legend color="#0ea5e9" label="calm" />
+              <Legend color="#f59e0b" label="caution" />
+              <Legend color="#e11d48" label="alert" />
+              <span className="text-slate-400">· ⚡ supercharger · ⛽ gas</span>
               <span className="ml-auto">drag pins & ◆ vias</span>
             </div>
             {trip.stops.map((s, i) => (

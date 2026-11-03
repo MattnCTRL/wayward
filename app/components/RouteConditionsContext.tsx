@@ -11,27 +11,26 @@ import {
 import { useTrip } from "@/app/components/TripContext";
 import { useLegs } from "@/app/components/LegsContext";
 import {
-  assembleRouteHeat,
+  assembleRouteConditions,
   buildRouteLine,
-  fetchRouteHighs,
+  fetchRouteWx,
   routeSig,
   sampleRoute,
-  type RouteHeat,
-} from "@/app/lib/routeHeat";
+  type RouteConditions,
+} from "@/app/lib/routeConditions";
 
-type RouteHeatValue = { heat: RouteHeat | null; loading: boolean; limitF: number };
+type RouteConditionsValue = { cond: RouteConditions | null; loading: boolean };
 
-const Ctx = createContext<RouteHeatValue | null>(null);
+const Ctx = createContext<RouteConditionsValue | null>(null);
 
-export function RouteHeatProvider({ children }: { children: React.ReactNode }) {
-  const { trip, settings } = useTrip();
+export function RouteConditionsProvider({ children }: { children: React.ReactNode }) {
+  const { trip } = useTrip();
   const { legs, totals } = useLegs();
-  const limitF = settings.maxComfortF ?? 90;
   const stops = trip.stops;
 
   const [raw, setRaw] = useState<{
     samples: [number, number, number][];
-    highs: (number | null)[];
+    wx: Awaited<ReturnType<typeof fetchRouteWx>>;
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const gen = useRef(0);
@@ -61,35 +60,31 @@ export function RouteHeatProvider({ children }: { children: React.ReactNode }) {
       const sig = routeSig(samples);
       if (sig === lastSig.current) return; // path unchanged since last fetch
       setLoading(true);
-      const highs = await fetchRouteHighs(
+      const wx = await fetchRouteWx(
         samples.map((s) => ({ lat: s[0], lon: s[1] })),
         sig,
       );
       if (gen.current !== myGen) return; // superseded by a newer route
       lastSig.current = sig;
-      setRaw({ samples, highs });
+      setRaw({ samples, wx });
       setLoading(false);
     }, 500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geoSig]);
 
-  // Heat view recomputes instantly when the limit changes — no refetch.
-  const heat = useMemo(
-    () => (raw ? assembleRouteHeat(raw.samples, raw.highs, limitF, totals.routedMi || 0) : null),
-    [raw, limitF, totals.routedMi],
+  const cond = useMemo(
+    () => (raw ? assembleRouteConditions(raw.samples, raw.wx, totals.routedMi || 0) : null),
+    [raw, totals.routedMi],
   );
 
-  const value = useMemo<RouteHeatValue>(
-    () => ({ heat, loading, limitF }),
-    [heat, loading, limitF],
-  );
+  const value = useMemo<RouteConditionsValue>(() => ({ cond, loading }), [cond, loading]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-export function useRouteHeat() {
+export function useRouteConditions() {
   const v = useContext(Ctx);
-  if (!v) throw new Error("useRouteHeat must be used within RouteHeatProvider");
+  if (!v) throw new Error("useRouteConditions must be used within RouteConditionsProvider");
   return v;
 }

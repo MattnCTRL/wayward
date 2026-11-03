@@ -2,11 +2,11 @@ import { PADD_BASELINE, PADD_LABEL, PADD_SERIES, type Padd } from "@/app/lib/fue
 import { extractPrice, serperSearch } from "@/app/lib/serper";
 
 /**
- * GET /api/diesel?region=R50
- * Returns a DIESEL $/gal for a PADD region. ALWAYS 200 (never an error status —
- * a missing key is an expected state, not a failure, so the client console
- * stays clean). Source order: EIA (if EIA_API_KEY) → Serper live search
- * (if SERPER_API_KEY) → bundled regional baseline.
+ * GET /api/fuel?region=R40
+ * Returns a REGULAR GASOLINE $/gal for a PADD region. ALWAYS 200 (never an
+ * error status — a missing key is an expected state, not a failure, so the
+ * client console stays clean). Source order: EIA (if EIA_API_KEY) → Serper
+ * live search (if SERPER_API_KEY) → bundled regional baseline.
  */
 export async function GET(request: Request): Promise<Response> {
   const region = new URL(request.url).searchParams.get("region") as Padd | null;
@@ -17,7 +17,7 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
-  // 1) EIA weekly on-highway diesel (most authoritative), if a key is configured.
+  // 1) EIA weekly retail regular gasoline (most authoritative), if a key is configured.
   const eiaKey = process.env.EIA_API_KEY;
   if (eiaKey) {
     try {
@@ -44,8 +44,10 @@ export async function GET(request: Request): Promise<Response> {
     }
   }
 
-  // 2) Live Serper search (uses the user's SERPER_API_KEY) — diesel only.
-  const serp = await serperSearch(`average diesel fuel price ${PADD_LABEL[region]} USA per gallon today`);
+  // 2) Live Serper search (uses the user's SERPER_API_KEY) — regular gas only.
+  const serp = await serperSearch(
+    `average regular gas price ${PADD_LABEL[region]} USA per gallon today AAA`,
+  );
   const live = extractPrice(serp);
   if (live != null) {
     return Response.json({ region, price: live, period: "live", source: "serper", units: "$/gal" });

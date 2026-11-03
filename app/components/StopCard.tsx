@@ -280,7 +280,7 @@ export default function StopCard({
   const vanH = leg ? leg.durationH * settings.speedFactor : null;
   const legMi = leg ? leg.distanceMi : stop.driveFromPrevMiles;
   const fuelGal = settings.mpg > 0 ? legMi / settings.mpg : 0;
-  const legDiesel = priceForStop(stop);
+  const legGas = priceForStop(stop);
   const legRegion = regionForStop(stop);
   const legQuote = legRegion ? byRegion[legRegion] : undefined;
 
@@ -388,7 +388,7 @@ export default function StopCard({
             )}
             {index > 0 && (
               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
-                🚐 {leg ? `${vanH!.toFixed(1)}h · ${leg.distanceMi}mi` : `${stop.driveFromPrevHours}h · ${stop.driveFromPrevMiles}mi (est)`}
+                🛻 {leg ? `${vanH!.toFixed(1)}h · ${leg.distanceMi}mi` : `${stop.driveFromPrevHours}h · ${stop.driveFromPrevMiles}mi (est)`}
               </span>
             )}
             {leg && leg.maxGradePct != null && leg.maxGradePct >= 4 && (
@@ -402,15 +402,17 @@ export default function StopCard({
                 ⛰ {leg.maxGradePct}% grade
               </span>
             )}
-            <span
-              className={`rounded px-1.5 py-0.5 ${
-                pf.available
-                  ? "bg-indigo-100 text-indigo-700"
-                  : "bg-slate-100 text-slate-500"
-              }`}
-            >
-              {pf.available ? `🏋 PF${pf.open24h === "yes" ? " 24h" : ""}` : "no PF"}
-            </span>
+            {(pf.available || pf.note) && (
+              <span
+                className={`rounded px-1.5 py-0.5 ${
+                  pf.available
+                    ? "bg-indigo-100 text-indigo-700"
+                    : "bg-slate-100 text-slate-500"
+                }`}
+              >
+                {pf.available ? `🏋 PF${pf.open24h === "yes" ? " 24h" : ""}` : "no PF"}
+              </span>
+            )}
             {bestOv && (
               <span
                 className={`rounded px-1.5 py-0.5 ${ALLOWED_STYLE[bestOv.allowsOvernight]}`}
@@ -516,7 +518,7 @@ export default function StopCard({
                   <b className="text-slate-700">{leg.distanceMi} mi</b> road
                 </span>
                 <span>
-                  <b className="text-slate-700">{vanH!.toFixed(1)} h</b> van est.
+                  <b className="text-slate-700">{vanH!.toFixed(1)} h</b> tow est.
                 </span>
                 {leg.ascentFt != null && (
                   <span>
@@ -531,12 +533,12 @@ export default function StopCard({
                 <span
                   title={
                     legQuote
-                      ? `${PADD_LABEL[legRegion!]} diesel $${legQuote.price.toFixed(2)}/gal · week of ${legQuote.period} (EIA)`
-                      : `Diesel $${legDiesel.toFixed(2)}/gal (manual estimate)`
+                      ? `${PADD_LABEL[legRegion!]} regular $${legQuote.price.toFixed(2)}/gal · week of ${legQuote.period} (EIA)`
+                      : `Regular $${legGas.toFixed(2)}/gal (manual estimate)`
                   }
                 >
                   ⛽ <b className="text-slate-700">{fuelGal.toFixed(1)} gal</b> ≈ $
-                  {(fuelGal * legDiesel).toFixed(0)}
+                  {(fuelGal * legGas).toFixed(0)}
                   {legQuote && (
                     <span className="text-slate-400">
                       {" "}
@@ -553,33 +555,35 @@ export default function StopCard({
 
           {/* read view */}
           <dl className="space-y-2">
-            <Row label="🏋 Planet Fitness">
-              {pf.available ? (
-                <>
-                  <div className="font-medium text-slate-700">
-                    {pf.name || "Planet Fitness"}
-                    {pf.open24h === "yes" && (
-                      <span className="ml-1 text-emerald-600">· 24h</span>
+            {(pf.available || pf.note) && (
+              <Row label="🏋 Planet Fitness">
+                {pf.available ? (
+                  <>
+                    <div className="font-medium text-slate-700">
+                      {pf.name || "Planet Fitness"}
+                      {pf.open24h === "yes" && (
+                        <span className="ml-1 text-emerald-600">· 24h</span>
+                      )}
+                    </div>
+                    {pf.address && (
+                      <a
+                        href={appleMapsPlace(pf.address)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-sky-600 hover:underline"
+                      >
+                        {pf.address} ↗
+                      </a>
                     )}
-                  </div>
-                  {pf.address && (
-                    <a
-                      href={appleMapsPlace(pf.address)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-sky-600 hover:underline"
-                    >
-                      {pf.address} ↗
-                    </a>
-                  )}
-                  {pf.note && <div className="text-slate-500">{pf.note}</div>}
-                </>
-              ) : (
-                <span className="text-slate-500">{pf.note || "None nearby."}</span>
-              )}
-            </Row>
+                    {pf.note && <div className="text-slate-500">{pf.note}</div>}
+                  </>
+                ) : (
+                  <span className="text-slate-500">{pf.note || "None nearby."}</span>
+                )}
+              </Row>
+            )}
 
-            <Row label="🌙 Overnight parking">
+            <Row label="🌙 Overnight">
               {stop.overnight.length === 0 ? (
                 <span className="text-slate-400">None yet — add one below.</span>
               ) : (
@@ -614,7 +618,7 @@ export default function StopCard({
               )}
             </Row>
 
-            {stop.dogPotty && <Row label="🐕 Dog">{stop.dogPotty}</Row>}
+            {stop.dogPotty && <Row label="🐾 Pet">{stop.dogPotty}</Row>}
             {stop.cautions && (
               <Row label="⚠ Cautions">
                 <span className="text-amber-800">{stop.cautions}</span>
@@ -809,7 +813,7 @@ export default function StopCard({
               </div>
 
               <Area
-                label="Dog potty / walk"
+                label="Pet / walk notes"
                 value={stop.dogPotty}
                 onChange={(v) => updateStop(stop.id, { dogPotty: v })}
               />
