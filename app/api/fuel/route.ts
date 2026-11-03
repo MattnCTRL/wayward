@@ -45,11 +45,14 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   // 2) Live Serper search (uses the user's SERPER_API_KEY) — regular gas only.
+  // Search snippets love stale year-old articles, so a "live" price more than
+  // 15% off the AAA-calibrated baseline is treated as extraction noise.
   const serp = await serperSearch(
     `average regular gas price ${PADD_LABEL[region]} USA per gallon today AAA`,
   );
   const live = extractPrice(serp);
-  if (live != null) {
+  const base = PADD_BASELINE[region];
+  if (live != null && Math.abs(live - base) / base <= 0.15) {
     return Response.json({ region, price: live, period: "live", source: "serper", units: "$/gal" });
   }
 
